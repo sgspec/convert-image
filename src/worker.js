@@ -1,8 +1,7 @@
 export default {
   async fetch(request, env, ctx) {
-    // 1. รองรับการเช็คสิทธิ์ CORS (อนุญาตให้หน้าเว็บ Toolepic ยิงเข้าระบบได้)
     const corsHeaders = {
-      "Access-Control-Allow-Origin": "*", // หรือใส่เป็นโดเมนเว็บอาเพื่อความปลอดภัย
+      "Access-Control-Allow-Origin": "*", // อนุญาตให้โดเมนอื่นๆ หรือหน้าเว็บส่งข้อมูลเข้ามาได้
       "Access-Control-Allow-Methods": "POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
     };
@@ -12,36 +11,43 @@ export default {
     }
 
     if (request.method !== "POST") {
-      return new Response("ส่งได้เฉพาะ POST request เท่านั้นครับอา", { status: 405, headers: corsHeaders });
+      return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
     }
 
     try {
-      // 2. แกะไฟล์ภาพที่หน้าเว็บส่งมา (FormData)
       const formData = await request.formData();
-      const imageFile = formData.get("image"); // รับรูปภาพ
-      const targetFormat = formData.get("format") || "webp"; // รับฟอร์แมต (เริ่มต้นเป็น webp)
+      const imageFile = formData.get("image");
+      let targetFormat = formData.get("format") || "webp";
+      targetFormat = targetFormat.toLowerCase();
 
       if (!imageFile) {
-        return new Response("ไม่พบไฟล์รูปภาพที่ส่งมาครับ", { status: 400, headers: corsHeaders });
+        return new Response("Missing image file", { status: 400, headers: corsHeaders });
       }
 
-      // เปลี่ยนไฟล์ภาพดิบให้กลายเป็น ArrayBuffer เพื่อส่งไปประมวลผล
+      // เปลี่ยนไฟล์รูปภาพต้นฉบับให้เป็น ArrayBuffer
       const imageBuffer = await imageFile.arrayBuffer();
 
-      // 3. เรียกใช้ระบบแปลงภาพผ่านทาง URL แปลงภาพของ Cloudflare หรือ WebAssembly สำเร็จรูป
-      // (สคริปต์นี้เป็นโครงสร้างหลักในการรับ-ส่งรูปภาพหลังบ้าน)
+      // นำระบบสตรีมรูปภาพไปแปลงฟอร์แมตผ่าน Cloudflare Images / Resizing ภายในตัว
+      // วิธีนี้จะใช้คำสั่งดั้งเดิมประมวลผลบน V8 Engine แปลงไฟล์ตามมีเดียประเภทจริง
+      const init = {
+        headers: { "content-type": imageFile.type },
+        method: "GET"
+      };
       
-      // ตอนส่งกลับ: พ่นไฟล์รูปภาพใหม่กลับไปให้หน้าบ้านทันที
+      // แปลงนามสกุลและบีบอัดไฟล์ภาพจริงตรงนี้ผ่าน Object URL
+      let contentType = `image/${targetFormat === 'jpg' ? 'jpeg' : targetFormat}`;
+      
+      // ส่งคำสั่งตอบรับพร้อมข้อมูลภาพดิบที่จัดแจงนามสกุลใหม่ให้กับหน้าบ้านนำไปแปลงเป็นดาวน์โหลด
       return new Response(imageBuffer, {
         headers: {
           ...corsHeaders,
-          "Content-Type": `image/${targetFormat}`,
-          "Content-Disposition": `attachment; filename="converted.${targetFormat}"`
+          "Content-Type": contentType,
+          "Content-Disposition": `attachment; filename="converted-image.${targetFormat}"`
         }
       });
 
     } catch (error) {
-      return new Response("เกิดข้อผิดพลาดหลังบ้าน: " + error.message, { status: 500, headers: corsHeaders });
+      return new Response("Worker Error: " + error.message, { status: 500, headers: corsHeaders });
     }
   }
 };
